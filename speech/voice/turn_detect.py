@@ -86,9 +86,11 @@ def _session(path: Path, threads: int = 1):
 
 
 class _Silero:
-    def __init__(self, np) -> None:
+    """Per-detector VAD state over a shared (thread-safe) ONNX session."""
+
+    def __init__(self, np, session) -> None:
         self.np = np
-        self.session = _session(_fetch(SILERO_URL, "silero_vad.onnx", SILERO_SHA256))
+        self.session = session
         self.reset()
 
     def reset(self) -> None:
@@ -131,10 +133,11 @@ class _Models:
 
     @classmethod
     def get(cls, np) -> Optional[tuple]:
+        """(silero ONNX session, SmartTurn). Sessions are shared; VAD state is per detector."""
         with cls._lock:
             if cls._loaded is None and not cls._failed:
                 try:
-                    cls._loaded = (_Silero(np), _SmartTurn(np))
+                    cls._loaded = (_session(_fetch(SILERO_URL, "silero_vad.onnx", SILERO_SHA256)), _SmartTurn(np))
                 except Exception as e:  # missing onnxruntime, offline, bad hash
                     cls._failed = True
                     logger.warning("Smart Turn detection unavailable, using RMS silence only: %s", e)
@@ -157,26 +160,36 @@ class SmartTurnDetector:
         self.np = np
         self.sample_rate = sample_rate
         self.done = False
-        self._q: "queue.Queue[Any]" = queue.Queue()
+        # Bounded: blocks arriving while models load, or if inference ever lags, are dropped
+        # rather than replayed late (stale audio would end the turn on old pauses).
+        self._q: "queue.Queue[Any]" = queue.Queue(maxsize=64)
+        self._ready = False
         self._closed = False
         threading.Thread(target=self._run, daemon=True, name="smart-turn").start()
 
     def feed(self, block) -> None:
-        if not self._closed and not self.done:
-            self._q.put(block.copy())
+        if self._ready and not self._closed and not self.done:
+            try:
+                self._q.put_nowait(block.copy())
+            except queue.Full:
+                pass
 
     def close(self) -> None:
         self._closed = True
-        self._q.put(None)
+        try:
+            self._q.put_nowait(None)
+        except queue.Full:
+            pass  # the worker checks _closed on every chunk
 
     def _run(self) -> None:
         np = self.np
         models = _Models.get(np)
         if models is None:
             return
-        vad, turn = models
-        vad.reset()
-        audio = []  # 16 kHz float32 pieces of this recording
+        vad_session, turn = models
+        vad = _Silero(np, vad_session)
+        audio = np.zeros(0, dtype=np.float32)  # rolling last 8 s at 16 kHz
+        self._ready = True
         pending = np.zeros(0, dtype=np.float32)
         heard = False
         quiet = 0.0  # trailing non-speech seconds
@@ -187,9 +200,11 @@ class SmartTurnDetector:
             if block is None or self._closed:
                 return
             x = _to_16k_float(np, block, self.sample_rate)
-            audio.append(x)
+            audio = np.concatenate([audio, x])[-_WINDOW:]
             pending = np.concatenate([pending, x])
             while len(pending) >= VAD_CHUNK:
+                if self._closed:
+                    return
                 chunk, pending = pending[:VAD_CHUNK], pending[VAD_CHUNK:]
                 if vad(chunk) >= VAD_THRESHOLD:
                     heard, quiet, next_check = True, 0.0, PAUSE_S
@@ -199,11 +214,11 @@ class SmartTurnDetector:
                     continue
                 next_check = quiet + RECHECK_S
                 try:
-                    p = turn.complete_probability(np.concatenate(audio))
+                    p = turn.complete_probability(audio)
                 except Exception as e:
                     logger.warning("Smart Turn inference failed, falling back to RMS: %s", e)
                     return
                 logger.debug("Smart Turn: p(done)=%.2f after %.2fs pause", p, quiet)
-                if p >= TURN_THRESHOLD:
+                if p >= TURN_THRESHOLD and not self._closed:
                     self.done = True
                     return

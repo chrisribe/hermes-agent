@@ -28,7 +28,7 @@ VOICE_DEFAULTS = {
     "silence_threshold": 200,  # RMS below this = silence (0-32767)
     "silence_duration": 3.0,  # seconds of silence before auto-stop
     # End-of-turn detection: "rms" = silence timer only; "smart_turn" = Silero VAD + Smart Turn v3.2
-    # (local ONNX, ~11 MB one-time download) ends the turn ~0.2 s after you sound finished,
+    # (local ONNX, ~11 MB one-time download) ends the turn ~0.5 s after you sound finished,
     # with the silence timer kept as the fallback.
     "turn_detection": "rms",
     "barge_in": True,  # interrupt the agent / stop TTS when the user starts talking

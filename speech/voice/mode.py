@@ -781,8 +781,9 @@ class AudioRecorder(_RecorderBase):
         self._peak_rms = max(self._peak_rms, rms)
         if self._on_silence_stop is None:
             return
-        if self._turn_detector is not None:
-            self._turn_detector.feed(indata)
+        detector = self._turn_detector  # read once: stop() may clear it from another thread
+        if detector is not None:
+            detector.feed(indata)
         now = time.monotonic()
         self._track_speech(rms, now)
         if self._should_auto_stop(rms, now):
