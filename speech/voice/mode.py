@@ -682,6 +682,9 @@ class AudioRecorder(_RecorderBase):
         # Hard cap, wired from voice.max_recording_seconds by the CLI before each recording; 0 = none.
         self._max_recording_seconds: float = 0.0
         self._peak_rms: int = 0  # for the speech-presence check in stop()
+        # voice.turn_detection: "rms" (silence timer only) | "smart_turn" (VAD + Smart Turn, RMS as fallback)
+        self._turn_detection: str = "rms"
+        self._turn_detector: Any = None
         self._reset_detection_state()
 
     def _reset_detection_state(self) -> None:
@@ -736,6 +739,10 @@ class AudioRecorder(_RecorderBase):
         """Spoke then silent for ``_silence_duration``; no speech for ``_max_wait``;
         or the hard cap elapsed (independent of speech)."""
         elapsed = now - self._start_time
+        detector = self._turn_detector
+        if detector is not None and detector.done:
+            logger.info("Smart Turn: speaker finished, auto-stopping")
+            return True
         if self._has_spoken and rms <= self._silence_threshold:
             if self._silence_start == 0.0:
                 self._silence_start = now
@@ -774,6 +781,8 @@ class AudioRecorder(_RecorderBase):
         self._peak_rms = max(self._peak_rms, rms)
         if self._on_silence_stop is None:
             return
+        if self._turn_detector is not None:
+            self._turn_detector.feed(indata)
         now = time.monotonic()
         self._track_speech(rms, now)
         if self._should_auto_stop(rms, now):
@@ -847,11 +856,28 @@ class AudioRecorder(_RecorderBase):
             self._current_rms = 0
             self._on_silence_stop = on_silence_stop
         self._sample_rate = _default_input_samplerate(sd)
+        self._start_turn_detector()
         self._ensure_stream()
         self._open_live_session(self._sample_rate)
         with self._lock:
             self._recording = True
         logger.info("Voice recording started (rate=%d, channels=%d)", self._sample_rate, CHANNELS)
+
+    def _start_turn_detector(self) -> None:
+        self._stop_turn_detector()
+        if self._on_silence_stop is None or self._turn_detection != "smart_turn":
+            return
+        try:
+            from speech.voice.turn_detect import SmartTurnDetector
+            _, np = _import_audio()
+            self._turn_detector = SmartTurnDetector(np, self._sample_rate)
+        except Exception as e:
+            logger.warning("Smart Turn detection disabled: %s", e)
+
+    def _stop_turn_detector(self) -> None:
+        detector, self._turn_detector = self._turn_detector, None
+        if detector is not None:
+            detector.close()
 
     def _close_stream_with_timeout(self, timeout: float = 3.0) -> None:
         """Close the stream with a timeout to prevent CoreAudio hangs."""
@@ -881,6 +907,7 @@ class AudioRecorder(_RecorderBase):
         return wav_path
 
     def _stop_capture(self) -> Optional[str]:
+        self._stop_turn_detector()
         with self._lock:
             if not self._recording:
                 return None
@@ -906,6 +933,7 @@ class AudioRecorder(_RecorderBase):
             return self._write_wav(audio_data, sample_rate=self._sample_rate)
 
     def _discard(self) -> None:
+        self._stop_turn_detector()
         with self._lock:
             self._recording, self._frames, self._on_silence_stop, self._current_rms = False, [], None, 0
         live = self._detach_live()

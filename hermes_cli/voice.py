@@ -364,6 +364,9 @@ def start_continuous(
         rec.on_live_partial = on_partial
         rec._silence_threshold = silence_threshold
         rec._silence_duration = silence_duration
+        with contextlib.suppress(Exception):
+            from speech.voice_mode_transcript import _voice_config
+            rec._turn_detection = str(_voice_config().get("turn_detection") or "rms").strip().lower()
         # Same numeric-with-bool-excluded guard as cli.py:_voice_start_recording.
         cap_ok = isinstance(max_recording_seconds, (int, float)) and not isinstance(max_recording_seconds, bool)
         rec._max_recording_seconds = max_recording_seconds if cap_ok and max_recording_seconds > 0 else 0.0

@@ -103,6 +103,7 @@ class CLIVoiceMixin:
         rec.on_live_partial = self._voice_on_live_partial
         rec._silence_threshold = _numeric_or(voice_cfg.get("silence_threshold"), 200)
         rec._silence_duration = _numeric_or(voice_cfg.get("silence_duration"), 3.0)
+        rec._turn_detection = str(voice_cfg.get("turn_detection") or "rms").strip().lower()
         # voice.max_recording_seconds — hard cap on one recording; explicit <= 0 disables it.
         _max_rec = _numeric_or(voice_cfg.get("max_recording_seconds"), None)
         rec._max_recording_seconds = (_max_rec if _max_rec > 0 else 0.0) if _max_rec is not None else 120.0
