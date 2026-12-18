@@ -586,7 +586,13 @@ def _memory_parts(agent: Any) -> list[str]:
     parts: list[str] = []
     if agent._memory_store:
         for enabled, kind in ((agent._memory_enabled, "memory"), (agent._user_profile_enabled, "user")):
-            block = agent._memory_store.format_for_system_prompt(kind) if enabled else None
+            if not enabled:
+                continue
+            # inject_mode=index applies to MEMORY.md only; USER.md (style/preferences) shapes every reply.
+            if kind == "memory" and getattr(agent, "_memory_inject_mode", "full") == "index":
+                block = agent._memory_store.format_index_for_system_prompt(kind)
+            else:
+                block = agent._memory_store.format_for_system_prompt(kind)
             if block:
                 parts.append(block)
     # External memory provider system prompt block (additive to built-in). Gated on the same check

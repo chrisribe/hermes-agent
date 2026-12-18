@@ -191,6 +191,7 @@ class MemoryStore:
         self.memory_char_limit, self.user_char_limit = memory_char_limit, user_char_limit
         self.memory_enabled, self.user_profile_enabled = memory_enabled, user_profile_enabled
         self._system_prompt_snapshot: dict[str, str] = {"memory": "", "user": ""}
+        self._snapshot_entries: dict[str, list[str]] = {"memory": [], "user": []}
         self._consolidation_failures = 0  # per turn; reset by reset_consolidation_failures()
 
     # Per-turn counter of failed at-capacity consolidation attempts; reset at each turn boundary by
@@ -254,7 +255,8 @@ class MemoryStore:
                 logger.warning("%s exceeds its char limit on load: %d/%d chars. Entries stay loaded; "
                                "further additions are blocked until it is back under the limit.",
                                path.name, count, limit)
-            self._system_prompt_snapshot[target] = self._render_block(target, [_sanitize(e, path.name) for e in entries])
+            self._snapshot_entries[target] = [_sanitize(e, path.name) for e in entries]
+            self._system_prompt_snapshot[target] = self._render_block(target, self._snapshot_entries[target])
 
     @staticmethod
     @contextmanager
@@ -658,6 +660,23 @@ class MemoryStore:
         """Frozen load-time snapshot (NOT live state — mid-session writes don't touch
         it, preserving the prefix cache); None if empty."""
         return self._system_prompt_snapshot.get(target, "") or None
+
+    def format_index_for_system_prompt(self, target: str, gist_words: int = 6) -> Optional[str]:
+        """memory.inject_mode=index: one short gist per entry (from the same frozen snapshot) plus
+        the file path, so the agent knows WHEN to read the full entries without paying for them
+        on every turn. None if empty."""
+        entries = self._snapshot_entries.get(target) or []
+        if not entries:
+            return None
+        gists = []
+        for entry in entries:
+            words = re.sub(r"^\s*\[[^\]]{1,24}\]\s*", "", entry).split()
+            gist = " ".join(words[:gist_words]).rstrip(".,;:—-")
+            gists.append(gist + ("…" if len(words) > gist_words else ""))
+        title = MEMORY_BLOCK_HEADERS["user" if target == "user" else "memory"]
+        return (f"{title} — index only. Before acting on a task that matches a topic below, "
+                f"read_file {self._path_for(target)} for the full entries (§-separated).\n"
+                + "\n".join(f"- {g}" for g in gists))
 
     def _success_response(self, target: str, message: str | None = None, **extra) -> dict[str, Any]:
         """TERMINAL and WITHOUT the entries list: echoing entries invites the model to

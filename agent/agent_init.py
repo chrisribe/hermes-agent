@@ -1149,6 +1149,8 @@ def _init_memory(agent, _agent_cfg, skip_memory, platform, memory_manager=None):
             if getattr(agent, "memory_agent_context", None) == "subagent" and not _memory_toolset_requested:
                 agent._memory_enabled = agent._user_profile_enabled = False
             agent._memory_nudge_interval = int(mem_config.get("nudge_interval", 10))
+            _inject = str(mem_config.get("inject_mode") or "full").strip().lower()
+            agent._memory_inject_mode = _inject if _inject in ("full", "index") else "full"
             if agent._memory_enabled or agent._user_profile_enabled:
                 agent._memory_store = MemoryStore(
                     memory_char_limit=mem_config.get("memory_char_limit", 2200),

@@ -1260,6 +1260,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # pending|approve <id>|reject <id>). To disable memory: memory_enabled.
         "write_approval": False,
         "memory_char_limit": 2200,   # ~800 tokens at 2.75 chars/token
+        # MEMORY.md in the system prompt: "full" (every entry) or "index" (a short gist per entry
+        # plus the file path; the agent read_file's it on demand). USER.md is always injected in full.
+        "inject_mode": "full",
         "user_char_limit": 1375,     # ~500 tokens at 2.75 chars/token
         # Periodic built-in memory review; 0 when an external provider auto-extracts.
         "nudge_interval": 10,
