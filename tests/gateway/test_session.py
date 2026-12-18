@@ -165,18 +165,17 @@ class TestBuildSessionContextPrompt:
 
 
 
-    def test_local_delivery_path_uses_display_hermes_home(self):
+    def test_cron_delivery_options_left_to_cronjob_schema(self):
+        """Delivery targets live in the cronjob tool's `deliver` schema, not every boot prompt."""
         config = GatewayConfig()
         source = SessionSource(
             platform=Platform.LOCAL, chat_id="cli",
             chat_name="CLI terminal", chat_type="dm",
         )
-        ctx = build_session_context(source, config)
+        prompt = build_session_context_prompt(build_session_context(source, config))
 
-        with patch("hermes_constants.display_hermes_home", return_value="~/.hermes/profiles/coder"):
-            prompt = build_session_context_prompt(ctx)
-
-        assert "~/.hermes/profiles/coder/cron/output/" in prompt
+        assert "Delivery options" not in prompt
+        assert "cron/output" not in prompt
 
 
     def test_prompt_quotes_untrusted_metadata_labels(self):
