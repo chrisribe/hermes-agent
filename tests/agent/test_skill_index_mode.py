@@ -32,3 +32,10 @@ def test_index_mode_config(monkeypatch):
     for raw, want in (("names", "names"), ("OFF", "off"), ("bogus", "full"), (None, "full")):
         monkeypatch.setattr(su, "_skills_cfg_get", lambda key, _r=raw: _r)
         assert su.get_skill_index_mode() == want
+
+
+def test_delta_parser_reads_names_mode_index():
+    from agent.skills_index_delta import index_entries
+    out = _render_skills_index(CATS, None, None, index_mode="names")
+    assert set(index_entries(out)) == {"docx", "pptx", "caveman"}
+    assert set(index_entries(_render_skills_index(CATS, None, None))) == {"docx", "pptx", "caveman"}

@@ -30,7 +30,6 @@ _ACCURATE_AGAIN = " The skills listed in the system prompt are accurate again; e
 _ROW = "    - "
 
 _BLOCK_RE = re.compile(r"<available_skills>\n?(.*?)</available_skills>", re.DOTALL)
-_NAMES_ONLY_RE = re.compile(r"\[names only\]:\s*(.+)$")
 
 _Delta = tuple[frozenset, frozenset]
 
@@ -49,8 +48,11 @@ def index_entries(prompt: Any) -> dict[str, str]:
     for line in match.group(1).splitlines() if match else ():
         if line.strip().startswith("- ") and (name := _row_name(line)):
             entries.setdefault(name, line.rstrip())
-        elif names_only := _NAMES_ONLY_RE.search(line):
-            for name in filter(None, (n.strip() for n in names_only.group(1).split(","))):
+        elif (text := line.strip()) and not text.endswith(":"):
+            # Names-only rows: ``cat [names only]: a, b`` (focus mode), ``cat: a, b`` or ``a, b``
+            # (skills.index_mode: names). A bare ``cat:`` line is a full-mode category header.
+            body = text.split(": ", 1)[1] if ": " in text else text
+            for name in filter(None, (n.strip() for n in body.split(","))):
                 entries.setdefault(name, "")
     return entries
 
