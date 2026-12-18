@@ -25,7 +25,7 @@ from agent.runtime_cwd import resolve_agent_cwd
 from agent.skill_utils import (
     EXCLUDED_SKILL_DIRS, SKILL_PROMPT_DESC_LIMIT, SKILL_SUPPORT_DIRS,
     TIER_LOCAL, clip_skill_description, extract_skill_conditions, extract_skill_description,
-    get_disabled_skill_names, get_skill_desc_limit, get_skill_search_roots,
+    get_disabled_skill_names, get_skill_desc_limit, get_skill_index_mode, get_skill_search_roots,
     iter_skill_index_files, parse_frontmatter, skill_matches_apps, skill_matches_environment,
     skill_matches_platform, skill_matches_platform_list,
 )
@@ -1365,11 +1365,33 @@ _ROW_BREAK_RE = re.compile("[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]+")
 def _render_skills_index(
     skills_by_category: dict[str, list[tuple[str, str]]],
     compact_categories: frozenset[str] | None, available_tools: set[str] | None, unloadable: list[str] = (),
+    index_mode: str = "full",
 ) -> str:
     """Render the ## Skills block; "" when there is nothing to list. *unloadable* names (different skills
     sharing a name AND relative path within one tier — one root or several) get a rename note instead of a row skill_view would refuse."""
     if not skills_by_category:
         return ""
+    if index_mode == "off":  # lean boot: no index, the model searches on demand
+        finder = "skills_list" if available_tools is None or "skills_list" in available_tools else "tool_search"
+        return ("## Skills\nUser skills hold this user's procedures and preferences. Before a specialized task, "
+                f"find relevant ones with {finder} and load them with skill_view(name).")
+    if index_mode == "names":  # one line per category; top-level skills (category == name) share one line
+        lines, loose = [], []
+        for category in sorted(skills_by_category):
+            names = sorted({n for n, _ in skills_by_category[category]})
+            if names == [category]:
+                loose.extend(names)
+            else:
+                lines.append(f"  {category}: {', '.join(names)}")
+        if loose:
+            lines.insert(0, f"  {', '.join(sorted(loose))}")
+        note = ""
+        if unloadable:
+            note = (f"\n(A copy of {', '.join(unloadable)} is not listed: it shares its name and path with "
+                    "another skill in the same tier, so skill_view cannot load it — rename one.)")
+        return ("## Skills\nIf the task matches a skill below, load it with skill_view(name) and follow it "
+                "(skills_list shows descriptions).\n<available_skills>\n" + "\n".join(lines)
+                + "\n</available_skills>" + note)
     # Demoted categories collapse to one names-only line. NEVER drop entries — agent-created skills are the
     # model's project memory and it won't rediscover them via skills_list. Nested categories follow their parent.
     demoted = frozenset(cat for cat in skills_by_category if cat.split("/", 1)[0] in (compact_categories or frozenset()))
@@ -1440,6 +1462,7 @@ def _build_skills_system_prompt_inner(
 ) -> str:
     # The resolved platform is part of the key: per-platform disabled-skill lists need distinct cache entries.
     _platform_hint = _current_session_platform_hint()
+    index_mode = get_skill_index_mode()  # read once: cache key and render must agree
     disabled = get_disabled_skill_names(_platform_hint or None)
     # Plugin-registered skills (ctx.register_skill) are registry state, not files under any scanned
     # root — the snapshot manifest can't see them change, so they participate in the cache key.
@@ -1459,6 +1482,7 @@ def _build_skills_system_prompt_inner(
         tuple(sorted(str(ts) for ts in (available_toolsets or set()))),
         _platform_hint, tuple(sorted(disabled)), tuple(sorted(compact_categories or ())),
         _oneshot_prompt_variant(), tuple(plugin_rows), tuple(gateway_rows), get_skill_desc_limit(),
+        index_mode,
     )
     # An app-gated skill (``requires_apps``) is re-evaluated on every build: app presence is a host fact
     # that changes without any skill file changing, so its entry is never served from the cache.
@@ -1522,7 +1546,8 @@ def _build_skills_system_prompt_inner(
             logger.debug("Could not write skills prompt snapshot: %s", e)
 
     unloadable = sorted({e["name"] for e in visible_entries if not e["load_name"]})
-    result = _render_skills_index(skills_by_category, compact_categories, available_tools, unloadable)
+    result = _render_skills_index(skills_by_category, compact_categories, available_tools, unloadable,
+                                  index_mode=index_mode)
     app_gated = any(entry.get("requires_apps") for entry, _ in candidates if isinstance(entry, dict))
     with _SKILLS_PROMPT_CACHE_LOCK:
         _SKILLS_PROMPT_CACHE[cache_key] = (result, app_gated)

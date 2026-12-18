@@ -586,7 +586,13 @@ def _memory_parts(agent: Any) -> list[str]:
     parts: list[str] = []
     if agent._memory_store:
         for enabled, kind in ((agent._memory_enabled, "memory"), (agent._user_profile_enabled, "user")):
-            block = agent._memory_store.format_for_system_prompt(kind) if enabled else None
+            if not enabled:
+                continue
+            # inject_mode=index applies to MEMORY.md only; USER.md (style/preferences) shapes every reply.
+            if kind == "memory" and getattr(agent, "_memory_inject_mode", "full") == "index":
+                block = agent._memory_store.format_index_for_system_prompt(kind)
+            else:
+                block = agent._memory_store.format_for_system_prompt(kind)
             if block:
                 parts.append(block)
     # External memory provider system prompt block (additive to built-in). Gated on the same check
@@ -827,7 +833,8 @@ def build_system_prompt_parts(agent: Any, system_message: Optional[str] = None) 
     skills_prompt = _skills_prompt(agent)
     # Skill-pointer variant requires BOTH skill_view AND the hermes-agent skill
     # in the rendered index (pure string check — inherits the index's stability).
-    if "skill_view" in (agent.valid_tool_names or set()) and "- hermes-agent:" in skills_prompt:
+    if "skill_view" in (agent.valid_tool_names or set()) and re.search(
+            r"(?:^\s+|- |: |, )hermes-agent(?:[:,\n]|$)", skills_prompt, re.M):
         stable_parts[_help_guidance_slot] = HERMES_AGENT_HELP_GUIDANCE
     stable_parts.extend(_alibaba_identity_part(agent))
     # Pinned skills are per-agent constants (resolved once), so they live in the stable prefix.
