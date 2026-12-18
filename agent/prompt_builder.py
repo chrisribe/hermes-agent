@@ -1372,18 +1372,19 @@ def _render_skills_index(
     if not skills_by_category:
         return ""
     if index_mode == "off":  # lean boot: no index, the model searches on demand
+        finder = "skills_list" if available_tools is None or "skills_list" in available_tools else "tool_search"
         return ("## Skills\nUser skills hold this user's procedures and preferences. Before a specialized task, "
-                "find relevant ones with skills_list and load them with skill_view(name).")
+                f"find relevant ones with {finder} and load them with skill_view(name).")
     if index_mode == "names":  # one line per category; top-level skills (category == name) share one line
         lines, loose = [], []
         for category in sorted(skills_by_category):
             names = sorted({n for n, _ in skills_by_category[category]})
-            if names == [category] or category == "general":
+            if names == [category]:
                 loose.extend(names)
             else:
                 lines.append(f"  {category}: {', '.join(names)}")
         if loose:
-            lines.insert(0, f"  {', '.join(sorted(set(loose)))}")
+            lines.insert(0, f"  {', '.join(sorted(loose))}")
         note = ""
         if unloadable:
             note = (f"\n(A copy of {', '.join(unloadable)} is not listed: it shares its name and path with "
@@ -1461,6 +1462,7 @@ def _build_skills_system_prompt_inner(
 ) -> str:
     # The resolved platform is part of the key: per-platform disabled-skill lists need distinct cache entries.
     _platform_hint = _current_session_platform_hint()
+    index_mode = get_skill_index_mode()  # read once: cache key and render must agree
     disabled = get_disabled_skill_names(_platform_hint or None)
     # Plugin-registered skills (ctx.register_skill) are registry state, not files under any scanned
     # root — the snapshot manifest can't see them change, so they participate in the cache key.
@@ -1480,7 +1482,7 @@ def _build_skills_system_prompt_inner(
         tuple(sorted(str(ts) for ts in (available_toolsets or set()))),
         _platform_hint, tuple(sorted(disabled)), tuple(sorted(compact_categories or ())),
         _oneshot_prompt_variant(), tuple(plugin_rows), tuple(gateway_rows), get_skill_desc_limit(),
-        get_skill_index_mode(),
+        index_mode,
     )
     # An app-gated skill (``requires_apps``) is re-evaluated on every build: app presence is a host fact
     # that changes without any skill file changing, so its entry is never served from the cache.
@@ -1545,7 +1547,7 @@ def _build_skills_system_prompt_inner(
 
     unloadable = sorted({e["name"] for e in visible_entries if not e["load_name"]})
     result = _render_skills_index(skills_by_category, compact_categories, available_tools, unloadable,
-                                  index_mode=get_skill_index_mode())
+                                  index_mode=index_mode)
     app_gated = any(entry.get("requires_apps") for entry, _ in candidates if isinstance(entry, dict))
     with _SKILLS_PROMPT_CACHE_LOCK:
         _SKILLS_PROMPT_CACHE[cache_key] = (result, app_gated)
