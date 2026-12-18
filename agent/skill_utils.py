@@ -815,6 +815,13 @@ _LAST_WHITESPACE_RE = re.compile(r"\s\S*\Z")
 _CLIP_TRAIL_RE = re.compile(r"[\s.,;:\-\u2013\u2014(/]+$")
 
 
+def get_skill_index_mode() -> str:
+    """skills.index_mode: "full" (default, names + descriptions), "names" (names only, one line per
+    category) or "off" (no index; a one-line pointer to skills_list/skill_view). Unknown -> "full"."""
+    val = str(_skills_cfg_get("index_mode") or "full").strip().lower()
+    return val if val in ("full", "names", "off") else "full"
+
+
 def get_skill_desc_limit() -> int:
     """skills.index_desc_limit from the active profile's config.yaml, clamped to 60..1024; 60 when unset
     or not an integer. Read per call so each served profile gets its own width."""
